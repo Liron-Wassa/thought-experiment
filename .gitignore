@@ -22,3 +22,11 @@ results/figures/*
 !results/figures/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+
+# Raw experiment data: track only metadata (experiment.json) and the incoming/ marker.
+# Every recording (any extension) under data/raw/ is ignored.
+data/raw/*/*
+!data/raw/*/experiment.json
+!data/raw/*/incoming/
+data/raw/*/incoming/*
+!data/raw/*/incoming/.gitkeep

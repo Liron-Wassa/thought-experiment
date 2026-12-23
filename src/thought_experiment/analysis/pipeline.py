@@ -85,6 +85,7 @@ def _summarize_recording(
         condition=spec.condition,
         file_name=spec.path.name,
         file_path=str(spec.path),
+        sha256=spec.sha256,
         sample_rate_hz=float(info.sample_rate_hz),
         file_duration_s=info.duration_s,
         analysis_start_s=config.window.skip_seconds,
@@ -214,6 +215,7 @@ def run_analysis(config: ExperimentConfig) -> AnalysisOutput:
     summary = AnalysisSummary(
         schema_version=SCHEMA_VERSION,
         tool_version=_tool_version(),
+        experiment_id=config.experiment_id,
         generated_utc=datetime.now(UTC).isoformat(timespec="seconds"),
         units_note=UNITS_NOTE,
         recordings=recordings,

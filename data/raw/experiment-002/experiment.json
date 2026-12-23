@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "experiment_id": "experiment-002",
+  "created_utc": "2026-12-23T11:20:31+00:00",
+  "description": "Reserved for future recordings; save SDR++ output into incoming/ then register it.",
+  "environment_notes": [],
+  "recordings": []
+}

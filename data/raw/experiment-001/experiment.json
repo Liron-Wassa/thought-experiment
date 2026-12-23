@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "experiment_id": "experiment-001",
+  "created_utc": "2026-12-23T11:20:23+00:00",
+  "description": "Preliminary engineering measurement at 150 MHz: baseline (no person near the antenna) vs control (person sitting about 1 m from the antenna). Not evidence of thought-related signals.",
+  "environment_notes": [
+    "An active Wi-Fi router was operating near the antenna during both recordings.",
+    "The recordings were captured sequentially, not simultaneously; environmental RF conditions may have changed between them.",
+    "Recorded with SDR++ v1.3.2 (Baseband recorder, WAV container, Int16) on an RTL-SDR Blog V4."
+  ],
+  "recordings": [
+    {
+      "file_name": "baseband_150000000Hz_12-44-15_23-12-2026.wav",
+      "sha256": "1592243a77c61f3694324a4abef728ef59b101d8d2acfba8bfdb9a3f97b2dd5f",
+      "size_bytes": 317269036,
+      "sample_rate_hz": 2400000,
+      "n_samples": 79317248,
+      "duration_s": 33.048853333333334,
+      "source_path": "/home/liron/.config/sdrpp/recordings/baseband_150000000Hz_12-44-15_23-12-2026.wav",
+      "imported_utc": "2026-12-23T11:20:26+00:00",
+      "condition": "baseline",
+      "center_frequency_hz": 150000000.0,
+      "receiver_gain_db": 25.4,
+      "subject_present": false,
+      "subject_distance_m": null,
+      "antenna_description": null,
+      "recorded_at_local": "2026-12-23T12:44:15",
+      "unknown_fields": [
+        "antenna_description"
+      ]
+    },
+    {
+      "file_name": "baseband_150000000Hz_12-47-06_23-12-2026.wav",
+      "sha256": "4511ea23243740120640fbf7fc9b12e946df05f3579965e09d34efbb1f9b9886",
+      "size_bytes": 411571244,
+      "sample_rate_hz": 2400000,
+      "n_samples": 102892800,
+      "duration_s": 42.872,
+      "source_path": "/home/liron/.config/sdrpp/recordings/baseband_150000000Hz_12-47-06_23-12-2026.wav",
+      "imported_utc": "2026-12-23T11:20:29+00:00",
+      "condition": "control",
+      "center_frequency_hz": 150000000.0,
+      "receiver_gain_db": 25.4,
+      "subject_present": true,
+      "subject_distance_m": 1.0,
+      "antenna_description": null,
+      "recorded_at_local": "2026-12-23T12:47:06",
+      "unknown_fields": [
+        "antenna_description"
+      ]
+    }
+  ]
+}

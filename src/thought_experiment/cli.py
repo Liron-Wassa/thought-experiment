@@ -1,4 +1,4 @@
-"""Command-line interface: ``thought-experiment analyze``."""
+"""Command-line interface: ``analyze``, ``experiments`` and ``sessions`` (Experiment 002)."""
 
 import argparse
 import sys
@@ -6,15 +6,40 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from thought_experiment.alignment import AlignmentError
+from thought_experiment.analysis.blinding import BlindingError
 from thought_experiment.analysis.comparison import ComparisonError
 from thought_experiment.analysis.pipeline import AnalysisOutput, run_analysis, write_outputs
+from thought_experiment.analysis.session_analysis import AnalysisError
 from thought_experiment.analysis.spectrum import SpectrumError
-from thought_experiment.config import ConfigError, ExperimentConfig, load_config
+from thought_experiment.analysis.trial_features import FeatureError
+from thought_experiment.analysis.trial_stats import StatsError
+from thought_experiment.cli_experiments import add_experiment_parsers, run_experiments_command
+from thought_experiment.cli_sessions import add_session_parsers, run_sessions_command
+from thought_experiment.config import (
+    Condition,
+    ConfigError,
+    ExperimentConfig,
+    RecordingSpec,
+    load_config,
+)
 from thought_experiment.io.iq_reader import IqReaderError
+from thought_experiment.registry import (
+    DEFAULT_DATA_DIR,
+    RegistryError,
+    config_from_experiment,
+    verify_spec,
+)
+from thought_experiment.schedule import ScheduleError
+from thought_experiment.session import SessionError
+
+DEFAULT_EXPERIMENT_ID = "experiment-001"
 
 
 @dataclass(frozen=True)
 class AnalyzeArgs:
+    experiment: str | None
+    data_dir: Path
     config: Path | None
     baseline: Path | None
     control: Path | None
@@ -33,11 +58,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     analyze = sub.add_parser(
         "analyze",
-        help="Compare a baseline and a control recording (defaults to the two known recordings).",
+        help=f"Compare the baseline and control recordings of a registered experiment "
+        f"(default: {DEFAULT_EXPERIMENT_ID}).",
+    )
+    analyze.add_argument("--experiment", help="Registered experiment ID, e.g. experiment-002.")
+    analyze.add_argument(
+        "--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Registry root (default: data/raw)."
     )
     analyze.add_argument("--config", type=Path, help="TOML experiment file (see README).")
-    analyze.add_argument("--baseline", type=Path, help="Baseline WAV (overrides config).")
-    analyze.add_argument("--control", type=Path, help="Control WAV (overrides config).")
+    analyze.add_argument("--baseline", type=Path, help="Baseline WAV (overrides the registry).")
+    analyze.add_argument("--control", type=Path, help="Control WAV (overrides the registry).")
     analyze.add_argument(
         "--gain-db", type=float, help="User-supplied receiver gain (dB) recorded for both files."
     )
@@ -45,12 +75,15 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--skip-seconds", type=float, help="Seconds skipped at the start.")
     analyze.add_argument("--duration-seconds", type=float, help="Seconds analysed per recording.")
     analyze.add_argument("--output-dir", type=Path, help="Output directory (default: ./results).")
+    add_experiment_parsers(sub)
+    add_session_parsers(sub)
     return parser
 
 
-def _parse(argv: Sequence[str] | None) -> AnalyzeArgs:
-    ns = build_parser().parse_args(argv)
+def _analyze_args(ns: argparse.Namespace) -> AnalyzeArgs:
     return AnalyzeArgs(
+        experiment=ns.experiment,
+        data_dir=ns.data_dir,
         config=ns.config,
         baseline=ns.baseline,
         control=ns.control,
@@ -63,16 +96,44 @@ def _parse(argv: Sequence[str] | None) -> AnalyzeArgs:
 
 
 def resolve_config(args: AnalyzeArgs) -> ExperimentConfig:
-    """Defaults -> TOML file -> CLI flags."""
-    config = load_config(args.config) if args.config else ExperimentConfig()
+    """Registered experiment (or explicit files) -> TOML file -> CLI flags.
+
+    The registry is used when ``--experiment`` is given, or when neither a config file nor both
+    ``--baseline``/``--control`` files are supplied (then ``experiment-001``).
+    """
+    both_files = args.baseline is not None and args.control is not None
+    base: ExperimentConfig | None = None
+    if args.experiment is not None or (args.config is None and not both_files):
+        base = config_from_experiment(
+            args.data_dir,
+            args.experiment or DEFAULT_EXPERIMENT_ID,
+            center_frequency_hz=args.center_frequency_hz,
+        )
+    if args.config is not None:
+        config = load_config(args.config, base)
+    elif base is not None:
+        config = base
+    else:
+        if args.baseline is None or args.control is None:
+            raise ConfigError("Provide --experiment, --config, or both --baseline and --control.")
+        config = ExperimentConfig(
+            baseline=RecordingSpec(args.baseline, "Baseline", Condition.BASELINE),
+            control=RecordingSpec(args.control, "Control", Condition.CONTROL),
+        )
     if args.baseline is not None:
-        # The gain of the default file does not apply to a different file.
+        # Gain/checksum/provenance describe the registered file, not a replacement.
         config = replace(
-            config, baseline=replace(config.baseline, path=args.baseline, receiver_gain_db=None)
+            config,
+            baseline=replace(
+                config.baseline, path=args.baseline, receiver_gain_db=None, sha256=None
+            ),
+            experiment_id=None,
         )
     if args.control is not None:
         config = replace(
-            config, control=replace(config.control, path=args.control, receiver_gain_db=None)
+            config,
+            control=replace(config.control, path=args.control, receiver_gain_db=None, sha256=None),
+            experiment_id=None,
         )
     if args.gain_db is not None:
         config = replace(
@@ -158,14 +219,12 @@ def format_report(output: AnalysisOutput) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    try:
-        config = resolve_config(_parse(argv))
-        output = run_analysis(config)
-        paths = write_outputs(output, config)
-    except (ConfigError, IqReaderError, SpectrumError, ComparisonError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
+def _analyze(args: AnalyzeArgs) -> int:
+    config = resolve_config(args)
+    for spec in (config.baseline, config.control):
+        verify_spec(spec)  # registered recordings must still match their SHA-256
+    output = run_analysis(config)
+    paths = write_outputs(output, config)
     print(format_report(output))
     print("\nWrote:")
     for path in (paths.comparison_figure, paths.difference_figure, paths.summary_json):
@@ -175,6 +234,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         "not demonstrate any thought-related signal."
     )
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ns = build_parser().parse_args(argv)
+    try:
+        if ns.command == "analyze":
+            return _analyze(_analyze_args(ns))
+        if ns.command == "sessions":
+            return run_sessions_command(ns)
+        return run_experiments_command(ns)
+    except (
+        ConfigError,
+        RegistryError,
+        IqReaderError,
+        SpectrumError,
+        ComparisonError,
+        SessionError,
+        ScheduleError,
+        AlignmentError,
+        BlindingError,
+        AnalysisError,
+        FeatureError,
+        StatsError,
+    ) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

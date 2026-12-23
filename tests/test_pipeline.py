@@ -116,22 +116,24 @@ def test_toml_loading_and_unknown_keys(tmp_path: Path) -> None:
         '[window]\nskip_seconds = 1.5\n[welch]\nnperseg = 4096\nwindow = "blackman"\n'
         "[peaks]\nmax_peaks = 5\n"
     )
-    config = load_config(cfg)
+    with pytest.raises(ConfigError, match="control"):  # standalone files must name both
+        load_config(cfg)
+    config = load_config(cfg, base=_config(tmp_path))
     assert config.center_frequency_hz == 99_500_000.0
     assert config.baseline.path == tmp_path / "rel" / "base.wav"
     assert config.baseline.receiver_gain_db is None  # gain is not inherited by a new file
     assert config.window.skip_seconds == 1.5
-    assert config.window.duration_seconds == 30.0
+    assert config.window.duration_seconds == 3.0  # inherited from the base config
     assert config.welch.nperseg == 4096
     assert config.welch.window.value == "blackman"
     assert config.peaks.max_peaks == 5
 
     cfg.write_text("[welch]\nnperseg_typo = 1\n")
     with pytest.raises(ConfigError, match="unknown key"):
-        load_config(cfg)
+        load_config(cfg, base=config)
     cfg.write_text('[welch]\nwindow = "triangle"\n')
     with pytest.raises(ConfigError, match="not valid"):
-        load_config(cfg)
+        load_config(cfg, base=config)
     with pytest.raises(ConfigError, match="not found"):
         load_config(tmp_path / "missing.toml")
 
@@ -139,12 +141,13 @@ def test_toml_loading_and_unknown_keys(tmp_path: Path) -> None:
 def test_example_toml_matches_builtin_defaults() -> None:
     example = Path(__file__).resolve().parent.parent / "experiment.example.toml"
     loaded = load_config(example)
-    default = ExperimentConfig()
+    default = ExperimentConfig(baseline=loaded.baseline, control=loaded.control)
     assert loaded.window == default.window
     assert loaded.welch == default.welch
     assert loaded.band == default.band
     assert loaded.peaks == default.peaks
-    assert loaded.baseline.path.expanduser().name == default.baseline.path.name
+    assert loaded.baseline.path.name.startswith("baseband_150000000Hz_12-44-15")
+    assert loaded.control.path.name.startswith("baseband_150000000Hz_12-47-06")
 
 
 def test_cli_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

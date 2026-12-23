@@ -163,6 +163,7 @@ class RecordingSummary:
     condition: Condition
     file_name: str
     file_path: str
+    sha256: str | None  # registry checksum; None for unregistered input files
     sample_rate_hz: float
     file_duration_s: float
     analysis_start_s: float
@@ -193,6 +194,7 @@ class AnalysisSummary:
 
     schema_version: int
     tool_version: str
+    experiment_id: str | None
     generated_utc: str
     units_note: str
     recordings: list[RecordingSummary]

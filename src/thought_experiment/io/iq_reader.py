@@ -5,8 +5,11 @@ SDR++ stores baseband recordings as 2-channel 16-bit PCM WAV files. Channel 0 is
 The WAV header's "sample rate" is the SDR sample rate (e.g. 2.4 MS/s), *not* an audio rate,
 and the two channels are one complex signal, *not* a stereo pair.
 
-Samples are normalised by 32768 so that full scale maps to [-1.0, +1.0). All amplitudes in this
-project are therefore relative to ADC full scale (FS), not to any calibrated physical unit.
+16-bit samples are normalised by 32768 so that full scale maps to [-1.0, +1.0). Unsigned 8-bit WAVs
+(the RTL-SDR's native samples, written by the direct acquisition module) are mapped as
+``(u - 127.5) / 127.5`` so that the ADC rails 0 and 255 land exactly on -1.0 and +1.0 and are
+counted as clipping. All amplitudes in this project are relative to ADC full scale (FS), not to
+any calibrated physical unit.
 
 Assumes a little-endian host (x86_64), matching the data on disk.
 """
@@ -23,7 +26,7 @@ from numpy.typing import NDArray
 
 INT16_FULL_SCALE = 32768.0
 DEFAULT_CHUNK_SAMPLES = 1 << 20
-_BYTES_PER_FRAME = 4  # 2 channels x 2 bytes
+_SUPPORTED_WIDTHS = (1, 2)  # bytes per sample: unsigned 8-bit or signed 16-bit
 
 
 class IqReaderError(Exception):
@@ -77,9 +80,10 @@ def _validate_format(path: Path, wav: wave.Wave_read) -> None:
         raise InvalidWavFormatError(
             f"{path}: expected 2 channels (I and Q), found {wav.getnchannels()}."
         )
-    if wav.getsampwidth() != 2:
+    if wav.getsampwidth() not in _SUPPORTED_WIDTHS:
         raise InvalidWavFormatError(
-            f"{path}: expected 16-bit samples, found {8 * wav.getsampwidth()}-bit."
+            f"{path}: expected 16-bit (or unsigned 8-bit) samples, "
+            f"found {8 * wav.getsampwidth()}-bit."
         )
     if wav.getcomptype() != "NONE":
         raise InvalidWavFormatError(f"{path}: compressed WAV ({wav.getcomptype()}) is unsupported.")
@@ -150,21 +154,27 @@ def _generate_chunks(
 ) -> Iterator[NDArray[np.complex64]]:
     with _open_wav(path) as wav:
         wav.setpos(start)
+        width = wav.getsampwidth()
         remaining = count
         while remaining > 0:
             want = min(chunk_samples, remaining)
             data = wav.readframes(want)
-            if len(data) != want * _BYTES_PER_FRAME:
+            if len(data) != want * 2 * width:
                 raise InvalidWavFormatError(
                     f"{path} is truncated: header promises more samples than the file holds."
                 )
-            yield _frames_to_complex(data)
+            yield _frames_to_complex(data, width)
             remaining -= want
 
 
-def _frames_to_complex(data: bytes) -> NDArray[np.complex64]:
+def _frames_to_complex(data: bytes, width: int = 2) -> NDArray[np.complex64]:
+    iq_out = np.empty(len(data) // (2 * width), dtype=np.complex64)
+    if width == 1:
+        raw8 = np.frombuffer(data, dtype=np.uint8).reshape(-1, 2).astype(np.float32)
+        iq_out.real = (raw8[:, 0] - np.float32(127.5)) / np.float32(127.5)
+        iq_out.imag = (raw8[:, 1] - np.float32(127.5)) / np.float32(127.5)
+        return iq_out
     raw = np.frombuffer(data, dtype="<i2").reshape(-1, 2)
-    iq = np.empty(raw.shape[0], dtype=np.complex64)
-    iq.real = raw[:, 0] / np.float32(INT16_FULL_SCALE)
-    iq.imag = raw[:, 1] / np.float32(INT16_FULL_SCALE)
-    return iq
+    iq_out.real = raw[:, 0] / np.float32(INT16_FULL_SCALE)
+    iq_out.imag = raw[:, 1] / np.float32(INT16_FULL_SCALE)
+    return iq_out

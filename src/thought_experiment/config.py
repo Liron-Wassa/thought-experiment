@@ -9,11 +9,10 @@ import tomllib
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import cast
 
-SDRPP_RECORDINGS_DIR = Path.home() / ".config" / "sdrpp" / "recordings"
+from thought_experiment.strict_table import StrictTable
+
 DEFAULT_CENTER_FREQUENCY_HZ = 150_000_000.0
-DEFAULT_RECEIVER_GAIN_DB = 25.4
 
 
 class ConfigError(ValueError):
@@ -57,6 +56,7 @@ class RecordingSpec:
     label: str
     condition: Condition
     receiver_gain_db: float | None = None  # user-supplied; never read from the WAV file
+    sha256: str | None = None  # set when the file comes from the registry
 
     def __post_init__(self) -> None:
         _check(bool(self.label.strip()), "Recording label must not be empty.")
@@ -136,36 +136,19 @@ class PeakConfig:
         _check(self.merge_tolerance_hz >= 0, "merge_tolerance_hz must be >= 0.")
 
 
-def _default_baseline() -> RecordingSpec:
-    return RecordingSpec(
-        path=SDRPP_RECORDINGS_DIR / "baseband_150000000Hz_12-44-15_23-12-2026.wav",
-        label="Baseline (no person)",
-        condition=Condition.BASELINE,
-        receiver_gain_db=DEFAULT_RECEIVER_GAIN_DB,
-    )
-
-
-def _default_control() -> RecordingSpec:
-    return RecordingSpec(
-        path=SDRPP_RECORDINGS_DIR / "baseband_150000000Hz_12-47-06_23-12-2026.wav",
-        label="Control (person ~1 m)",
-        condition=Condition.CONTROL,
-        receiver_gain_db=DEFAULT_RECEIVER_GAIN_DB,
-    )
-
-
 @dataclass(frozen=True)
 class ExperimentConfig:
     """Everything needed to run one baseline-vs-control comparison."""
 
-    baseline: RecordingSpec = field(default_factory=_default_baseline)
-    control: RecordingSpec = field(default_factory=_default_control)
+    baseline: RecordingSpec
+    control: RecordingSpec
     center_frequency_hz: float = DEFAULT_CENTER_FREQUENCY_HZ  # user-supplied (not in WAV header)
     window: WindowSelection = field(default_factory=WindowSelection)
     welch: WelchConfig = field(default_factory=WelchConfig)
     band: BandConfig = field(default_factory=BandConfig)
     peaks: PeakConfig = field(default_factory=PeakConfig)
     output_dir: Path = Path("results")
+    experiment_id: str | None = None  # set when recordings come from the registry
 
     def __post_init__(self) -> None:
         _check(self.baseline.condition is Condition.BASELINE, "baseline must have BASELINE.")
@@ -181,62 +164,6 @@ class ExperimentConfig:
 # --------------------------------------------------------------------------------------
 
 
-class _Table:
-    """Small typed accessor over a parsed TOML table that rejects unknown keys."""
-
-    def __init__(self, data: dict[str, object], where: str) -> None:
-        self._data = data
-        self._where = where
-        self._used: set[str] = set()
-
-    def has(self, key: str) -> bool:
-        return key in self._data
-
-    def get_float(self, key: str, default: float) -> float:
-        value = self._take(key)
-        if value is None:
-            return default
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ConfigError(f"[{self._where}] {key} must be a number.")
-        return float(value)
-
-    def get_opt_float(self, key: str, default: float | None) -> float | None:
-        return default if not self.has(key) else self.get_float(key, 0.0)
-
-    def get_int(self, key: str, default: int) -> int:
-        value = self._take(key)
-        if value is None:
-            return default
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ConfigError(f"[{self._where}] {key} must be an integer.")
-        return value
-
-    def get_str(self, key: str, default: str) -> str:
-        value = self._take(key)
-        if value is None:
-            return default
-        if not isinstance(value, str):
-            raise ConfigError(f"[{self._where}] {key} must be a string.")
-        return value
-
-    def sub(self, key: str) -> "_Table | None":
-        value = self._take(key)
-        if value is None:
-            return None
-        if not isinstance(value, dict):
-            raise ConfigError(f"[{self._where}] {key} must be a table.")
-        return _Table(cast(dict[str, object], value), key)
-
-    def finish(self) -> None:
-        unknown = sorted(set(self._data) - self._used)
-        if unknown:
-            raise ConfigError(f"[{self._where}] unknown key(s): {', '.join(unknown)}")
-
-    def _take(self, key: str) -> object | None:
-        self._used.add(key)
-        return self._data.get(key)
-
-
 def _enum_value[E: StrEnum](enum_type: type[E], raw: str, where: str) -> E:
     try:
         return enum_type(raw)
@@ -245,17 +172,24 @@ def _enum_value[E: StrEnum](enum_type: type[E], raw: str, where: str) -> E:
         raise ConfigError(f"{where}: {raw!r} is not valid; expected one of: {allowed}") from None
 
 
-def _parse_recording(table: _Table | None, base: RecordingSpec, base_dir: Path) -> RecordingSpec:
+def _parse_recording(
+    table: StrictTable | None, condition: Condition, base: RecordingSpec | None, base_dir: Path
+) -> RecordingSpec:
     if table is None:
+        if base is None:
+            raise ConfigError(f"[{condition.value}] section with a path is required.")
         return base
-    path = Path(table.get_str("path", str(base.path))).expanduser()
+    if base is None and not table.has("path"):
+        raise ConfigError(f"[{condition.value}] path is required.")
+    default_label = base.label if base else condition.value.capitalize()
+    path = Path(table.get_str("path", str(base.path) if base else "")).expanduser()
     if not path.is_absolute():
         path = base_dir / path
     spec = RecordingSpec(
         path=path,
-        label=table.get_str("label", base.label),
-        condition=base.condition,
-        # Gain is metadata about *that file*, so it is not inherited from the defaults.
+        label=table.get_str("label", default_label),
+        condition=condition,
+        # Gain/checksum describe *that file*, so they are not inherited from the base.
         receiver_gain_db=table.get_opt_float("receiver_gain_db", None),
     )
     table.finish()
@@ -263,8 +197,11 @@ def _parse_recording(table: _Table | None, base: RecordingSpec, base_dir: Path) 
 
 
 def load_config(path: Path, base: ExperimentConfig | None = None) -> ExperimentConfig:
-    """Load a TOML experiment file on top of ``base`` (defaults if omitted)."""
-    base = base or ExperimentConfig()
+    """Load a TOML experiment file.
+
+    With ``base`` the file overrides it; without, the file itself must name both recordings and
+    every other setting falls back to the built-in defaults.
+    """
     try:
         with path.open("rb") as handle:
             raw = tomllib.load(handle)
@@ -273,11 +210,16 @@ def load_config(path: Path, base: ExperimentConfig | None = None) -> ExperimentC
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"Invalid TOML in {path}: {exc}") from exc
 
-    root = _Table(raw, "root")
+    root = StrictTable(raw, "root", ConfigError)
     base_dir = path.resolve().parent
 
-    baseline = _parse_recording(root.sub("baseline"), base.baseline, base_dir)
-    control = _parse_recording(root.sub("control"), base.control, base_dir)
+    baseline = _parse_recording(
+        root.sub("baseline"), Condition.BASELINE, base.baseline if base else None, base_dir
+    )
+    control = _parse_recording(
+        root.sub("control"), Condition.CONTROL, base.control if base else None, base_dir
+    )
+    base = base or ExperimentConfig(baseline=baseline, control=control)
 
     window = base.window
     if (t := root.sub("window")) is not None:
@@ -338,6 +280,11 @@ def load_config(path: Path, base: ExperimentConfig | None = None) -> ExperimentC
         band=band,
         peaks=peaks,
         output_dir=Path(root.get_str("output_dir", str(base.output_dir))).expanduser(),
+        experiment_id=(
+            base.experiment_id
+            if (baseline.path, control.path) == (base.baseline.path, base.control.path)
+            else None
+        ),
     )
     root.finish()
     return config

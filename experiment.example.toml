@@ -1,4 +1,6 @@
 # Example experiment file:  uv run thought-experiment analyze --config experiment.example.toml
+# Used alone, the file must name both recordings (here: registered copies under data/raw/).
+# Combined with --experiment ID it only overrides settings of that registered experiment.
 # Every key is optional; omitted keys fall back to the built-in defaults.
 # Relative paths are resolved against the directory containing this file.
 
@@ -6,12 +8,12 @@ center_frequency_hz = 150000000   # user-supplied; the WAV header does not store
 output_dir = "results"
 
 [baseline]
-path = "~/.config/sdrpp/recordings/baseband_150000000Hz_12-44-15_23-12-2026.wav"
+path = "data/raw/experiment-001/baseband_150000000Hz_12-44-15_23-12-2026.wav"
 label = "Baseline (no person)"
 receiver_gain_db = 25.4           # user-supplied metadata
 
 [control]
-path = "~/.config/sdrpp/recordings/baseband_150000000Hz_12-47-06_23-12-2026.wav"
+path = "data/raw/experiment-001/baseband_150000000Hz_12-47-06_23-12-2026.wav"
 label = "Control (person ~1 m)"
 receiver_gain_db = 25.4
 

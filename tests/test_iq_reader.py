@@ -77,15 +77,31 @@ def test_rejects_wrong_channel_count(tmp_path: Path) -> None:
         read_info(mono)
 
 
-def test_rejects_non_16_bit(tmp_path: Path) -> None:
-    path = tmp_path / "eight_bit.wav"
+def test_rejects_unsupported_sample_widths(tmp_path: Path) -> None:
+    path = tmp_path / "wide.wav"
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(2)
-        wav.setsampwidth(1)
+        wav.setsampwidth(3)
         wav.setframerate(TEST_FS)
         wav.writeframes(bytes(200))
     with pytest.raises(InvalidWavFormatError, match="16-bit"):
         read_info(path)
+
+
+def test_unsigned_8_bit_iq_is_read_with_i_first_and_rails_at_full_scale(tmp_path: Path) -> None:
+    """The RTL-SDR's native format: interleaved unsigned bytes, I first, Q second."""
+    frames = bytes([0, 255, 127, 128, 255, 0])  # (I,Q) = (0,255), (127,128), (255,0)
+    path = tmp_path / "native.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(1)
+        wav.setframerate(TEST_FS)
+        wav.writeframes(frames)
+    assert read_info(path).n_samples == 3
+    (chunk,) = iter_iq_chunks(path)
+    assert chunk.dtype == np.complex64
+    np.testing.assert_allclose(chunk.real, [-1.0, -0.5 / 127.5, 1.0], atol=1e-6)
+    np.testing.assert_allclose(chunk.imag, [1.0, 0.5 / 127.5, -1.0], atol=1e-6)
 
 
 def test_rejects_zero_samples(tmp_path: Path) -> None:
