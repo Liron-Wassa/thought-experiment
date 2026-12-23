@@ -1,0 +1,40 @@
+# Example experiment file:  uv run thought-experiment analyze --config experiment.example.toml
+# Every key is optional; omitted keys fall back to the built-in defaults.
+# Relative paths are resolved against the directory containing this file.
+
+center_frequency_hz = 150000000   # user-supplied; the WAV header does not store it
+output_dir = "results"
+
+[baseline]
+path = "~/.config/sdrpp/recordings/baseband_150000000Hz_12-44-15_23-12-2026.wav"
+label = "Baseline (no person)"
+receiver_gain_db = 25.4           # user-supplied metadata
+
+[control]
+path = "~/.config/sdrpp/recordings/baseband_150000000Hz_12-47-06_23-12-2026.wav"
+label = "Control (person ~1 m)"
+receiver_gain_db = 25.4
+
+[window]
+skip_seconds = 2.0
+duration_seconds = 30.0
+
+[welch]
+nperseg = 8192
+overlap_fraction = 0.5
+window = "hann"          # hann | hamming | blackman | blackmanharris | flattop
+detrend = "none"         # none keeps DC offsets visible; mean removes per-segment mean
+chunk_seconds = 1.0
+block_seconds = 1.0
+
+[band]
+low_mhz = 149.0
+high_mhz = 151.0
+dc_exclusion_half_width_hz = 5000
+usable_half_bandwidth_hz = 1000000
+
+[peaks]
+threshold_db_above_noise_floor = 10.0
+min_prominence_db = 6.0
+max_peaks = 25
+merge_tolerance_hz = 2000

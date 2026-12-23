@@ -1,0 +1,24 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.egg-info/
+dist/
+
+# Raw RF recordings must never be committed (they are hundreds of MB each).
+*.wav
+*.iq
+*.cu8
+*.cs16
+*.raw
+
+# Generated outputs (reproduce with `uv run thought-experiment analyze`).
+results/*
+!results/figures/
+results/figures/*
+!results/figures/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
